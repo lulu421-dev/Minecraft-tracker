@@ -486,6 +486,61 @@
     z-index: 200;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
+
+  .profile-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 24px 0;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-color);
+  }
+  .profile-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border: 1px solid var(--border-color);
+    border-bottom: none;
+    border-radius: 10px 10px 0 0;
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    margin-bottom: -1px;
+  }
+  .profile-tab:hover { background: var(--bg-card-hover); }
+  .profile-tab.active {
+    background: var(--bg-main);
+    color: var(--text-primary);
+    border-color: var(--accent-cyan);
+    border-bottom: 1px solid var(--bg-main);
+  }
+  .profile-tab .tab-act {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 0.78rem;
+    padding: 0 2px;
+    line-height: 1;
+  }
+  .profile-tab .tab-act:hover { color: var(--text-primary); }
+  .profile-add {
+    padding: 6px 12px;
+    margin-bottom: 4px;
+    border: 1px dashed var(--border-color);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .profile-add:hover { color: var(--text-primary); border-color: var(--text-secondary); }
 </style>
 </head>
 <body>
@@ -499,6 +554,7 @@
 </aside>
 
 <main class="main">
+  <nav class="profile-tabs" id="profileTabs" aria-label="Utilisateurs"></nav>
   <header class="topbar">
     <div class="kpi-row">
       <div class="kpi-pill">
@@ -588,14 +644,170 @@ function cloneDefaultAdvancements() {
   return JSON.parse(JSON.stringify(APP_DATA.advancements));
 }
 
+// Liste vierge : tous les succès à faire (utilisée pour les nouveaux utilisateurs)
+function cloneBlankAdvancements() {
+  const list = cloneDefaultAdvancements();
+  list.forEach(a => {
+    a.status = 'todo';
+    a.crit_done = 0;
+    a.date = '';
+    if (Array.isArray(a.criteria_list)) a.criteria_list.forEach(c => { c.done = false; c.date = ''; });
+  });
+  return list;
+}
+
+// Le 1er utilisateur garde les données d'origine du fichier ; les autres démarrent à zéro
+function defaultAdvancementsFor(id) {
+  return id === 'p1' ? cloneDefaultAdvancements() : cloneBlankAdvancements();
+}
+
+// --- Profils utilisateurs ---
+// Le profil "p1" garde l'ancienne clé de stockage : la progression existante est conservée telle quelle.
+const PROFILES_KEY = 'mc_neoforge_profiles_v1';
+const MAX_PROFILES = 8;
+
+function loadProfilesMeta() {
+  try {
+    const m = JSON.parse(localStorage.getItem(PROFILES_KEY));
+    if (m && Array.isArray(m.profiles) && m.profiles.length) {
+      if (!m.profiles.some(p => p.id === m.active)) m.active = m.profiles[0].id;
+      return m;
+    }
+  } catch (e) {}
+  return { active: 'p1', profiles: [{ id: 'p1', name: 'Joueur 1' }] };
+}
+let profilesMeta = loadProfilesMeta();
+
+function storageKeyFor(id) {
+  return id === 'p1' ? 'mc_neoforge_tracker_v2' : 'mc_neoforge_tracker_v2_' + id;
+}
+function saveProfilesMeta() {
+  try { localStorage.setItem(PROFILES_KEY, JSON.stringify(profilesMeta)); } catch (e) {}
+}
+function getActiveProfile() {
+  return profilesMeta.profiles.find(p => p.id === profilesMeta.active) || profilesMeta.profiles[0];
+}
+function cleanProfileName(raw, fallback) {
+  const n = String(raw === null || raw === undefined ? '' : raw).replace(/\s+/g, ' ').trim().slice(0, 24);
+  return n || fallback;
+}
+
+function renderProfileTabs() {
+  const box = document.getElementById('profileTabs');
+  if (!box) return;
+  const many = profilesMeta.profiles.length > 1;
+  box.innerHTML = profilesMeta.profiles.map(p => {
+    const active = p.id === profilesMeta.active;
+    return `<div class="profile-tab ${active ? 'active' : ''}" data-profile="${escapeHTML(p.id)}" title="${active ? 'Double-clic pour renommer' : 'Changer d\'utilisateur'}">
+      <span class="tab-name">👤 ${escapeHTML(p.name)}</span>
+      ${active ? `<button type="button" class="tab-act" data-pact="rename" title="Renommer">✏️</button>` : ''}
+      ${active && many ? `<button type="button" class="tab-act" data-pact="delete" title="Supprimer cet utilisateur">🗑️</button>` : ''}
+    </div>`;
+  }).join('') + (profilesMeta.profiles.length < MAX_PROFILES
+    ? `<button type="button" class="profile-add" data-pact="add" title="Ajouter un utilisateur">＋ Utilisateur</button>` : '');
+}
+
+function refreshAll() {
+  renderProfileTabs();
+  if (typeof renderModpackDropdown === 'function') renderModpackDropdown();
+  renderSidebar();
+  renderKPIs();
+  renderGrid();
+}
+
+function switchProfile(id) {
+  if (id === profilesMeta.active || !profilesMeta.profiles.some(p => p.id === id)) return;
+  saveToLocal();
+  profilesMeta.active = id;
+  saveProfilesMeta();
+  advancements = loadAdvancementsFromLocal();
+  activeCategory = 'ALL';
+  activeStatus = 'all';
+  searchQuery = '';
+  const si = document.getElementById('searchInput');
+  if (si) si.value = '';
+  document.querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b.dataset.status === 'all'));
+  refreshAll();
+  showToast('👤 Utilisateur : ' + getActiveProfile().name);
+}
+
+function addProfile() {
+  if (profilesMeta.profiles.length >= MAX_PROFILES) return;
+  const def = 'Joueur ' + (profilesMeta.profiles.length + 1);
+  const raw = prompt('Nom du nouvel utilisateur :', def);
+  if (raw === null) return;
+  saveToLocal();
+  const id = 'p' + Date.now().toString(36);
+  profilesMeta.profiles.push({ id, name: cleanProfileName(raw, def) });
+  profilesMeta.active = id;
+  saveProfilesMeta();
+  advancements = cloneBlankAdvancements();
+  activeCategory = 'ALL';
+  activeStatus = 'all';
+  searchQuery = '';
+  const si = document.getElementById('searchInput');
+  if (si) si.value = '';
+  document.querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b.dataset.status === 'all'));
+  saveToLocal();
+  refreshAll();
+  showToast('👤 Utilisateur créé : ' + getActiveProfile().name);
+}
+
+function renameProfile() {
+  const p = getActiveProfile();
+  const raw = prompt("Nouveau nom de l'utilisateur :", p.name);
+  if (raw === null) return;
+  p.name = cleanProfileName(raw, p.name);
+  saveProfilesMeta();
+  renderProfileTabs();
+  showToast('✏️ Utilisateur renommé : ' + p.name);
+}
+
+function deleteProfile() {
+  if (profilesMeta.profiles.length <= 1) return;
+  const p = getActiveProfile();
+  if (!confirm('Supprimer l\'utilisateur « ' + p.name + ' » et toute sa progression ? Cette action est irréversible (pensez à sauvegarder son JSON avant).')) return;
+  try { localStorage.removeItem(storageKeyFor(p.id)); } catch (e) {}
+  profilesMeta.profiles = profilesMeta.profiles.filter(x => x.id !== p.id);
+  profilesMeta.active = profilesMeta.profiles[0].id;
+  saveProfilesMeta();
+  advancements = loadAdvancementsFromLocal();
+  activeCategory = 'ALL';
+  activeStatus = 'all';
+  searchQuery = '';
+  const si = document.getElementById('searchInput');
+  if (si) si.value = '';
+  document.querySelectorAll('.f-pill').forEach(b => b.classList.toggle('active', b.dataset.status === 'all'));
+  refreshAll();
+  showToast('🗑️ Utilisateur supprimé');
+}
+
+document.getElementById('profileTabs').addEventListener('click', (e) => {
+  const act = e.target.closest('[data-pact]');
+  if (act) {
+    e.stopPropagation();
+    const a = act.dataset.pact;
+    if (a === 'add') addProfile();
+    else if (a === 'rename') renameProfile();
+    else if (a === 'delete') deleteProfile();
+    return;
+  }
+  const tab = e.target.closest('[data-profile]');
+  if (tab) switchProfile(tab.dataset.profile);
+});
+document.getElementById('profileTabs').addEventListener('dblclick', (e) => {
+  const tab = e.target.closest('.profile-tab.active');
+  if (tab && !e.target.closest('[data-pact]')) renameProfile();
+});
+
 function loadAdvancementsFromLocal() {
   try {
-    const raw = localStorage.getItem('mc_neoforge_tracker_v2');
-    if (!raw) return cloneDefaultAdvancements();
+    const raw = localStorage.getItem(storageKeyFor(profilesMeta.active));
+    if (!raw) return defaultAdvancementsFor(profilesMeta.active);
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : cloneDefaultAdvancements();
+    return Array.isArray(parsed) ? parsed : defaultAdvancementsFor(profilesMeta.active);
   } catch (e) {
-    return cloneDefaultAdvancements();
+    return defaultAdvancementsFor(profilesMeta.active);
   }
 }
 
@@ -649,7 +861,7 @@ function showToast(msg) {
 }
 
 function saveToLocal() {
-  localStorage.setItem('mc_neoforge_tracker_v2', JSON.stringify(advancements));
+  localStorage.setItem(storageKeyFor(profilesMeta.active), JSON.stringify(advancements));
 }
 
 function getIconHTML(adv, size = 34) {
@@ -800,7 +1012,7 @@ function renderGrid() {
     <div style="display:flex; align-items:center; gap:14px;">
       <div class="icon-box" style="width:44px; height:44px;">${activeCategory === 'ALL' ? '🌍' : getCatIconHTML(activeCategory)}</div>
       <div>
-        <h2 style="font-size:1.15rem;">${activeCategory === 'ALL' ? 'Vue d'ensemble complète' : escapeHTML(activeCategory)}</h2>
+        <h2 style="font-size:1.15rem;">${activeCategory === 'ALL' ? "Vue d'ensemble complète" : escapeHTML(activeCategory)}</h2>
         <p style="font-size:0.82rem; color:var(--text-secondary);">${filtered.length} succès affiché(s) • ${cDone} sur ${cTotal} complété(s)</p>
       </div>
     </div>
@@ -1379,7 +1591,8 @@ document.getElementById('exportJsonBtn').onclick = () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'progression_minecraft_sauvegarde.json';
+  const slug = getActiveProfile().name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  a.download = 'progression_minecraft_' + (slug || 'sauvegarde') + '.json';
   a.click();
   URL.revokeObjectURL(url);
   showToast('💾 Fichier JSON sauvegardé !');
@@ -1439,6 +1652,7 @@ document.getElementById('importJsonInput').onchange = (e) => {
 };
 
 // Init
+renderProfileTabs();
 renderModpackDropdown();
 renderSidebar();
 renderKPIs();
@@ -1446,9 +1660,9 @@ renderGrid();
 
 // Réinitialiser : vide le localStorage du tracker et recharge les données d'origine
 document.getElementById('resetBtn').onclick = () => {
-  if (!confirm("Réinitialiser le tracker ? Votre progression enregistrée dans ce navigateur sera effacée (pensez à sauvegarder le JSON avant).")) return;
-  localStorage.removeItem('mc_neoforge_tracker_v1');
-  localStorage.removeItem('mc_neoforge_tracker_v2');
+  if (!confirm("Réinitialiser la progression de « " + getActiveProfile().name + " » ? Les autres utilisateurs ne sont pas touchés (pensez à sauvegarder le JSON avant).")) return;
+  localStorage.removeItem(storageKeyFor(profilesMeta.active));
+  if (profilesMeta.active === 'p1') localStorage.removeItem('mc_neoforge_tracker_v1');
   location.reload();
 };
 </script>
